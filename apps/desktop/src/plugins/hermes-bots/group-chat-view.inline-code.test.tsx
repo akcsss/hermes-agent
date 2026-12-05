@@ -62,9 +62,9 @@ const STYLES = resolve(dirname(fileURLToPath(import.meta.url)), '../../styles.cs
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn()
-  const sheet = document.createElement('style')
+  const sheet = window.document.createElement('style')
   sheet.textContent = readFileSync(STYLES, 'utf8')
-  document.head.appendChild(sheet)
+  window.document.head.appendChild(sheet)
 })
 afterEach(cleanup)
 
