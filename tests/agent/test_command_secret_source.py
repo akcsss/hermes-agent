@@ -33,8 +33,8 @@ if str(ROOT) not in sys.path:
 
 from agent.secret_sources.command import (
     CommandSource,
+    _parse_dotenv_map,
     _run_helper,
-    unquote_dotenv_value,
 )
 from agent.secret_sources.base import (
     reset_source_environment,
@@ -86,16 +86,24 @@ def _clean_env(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Parsing semantics (pure functions, mirroring the TS parseSecretOutput)
+# Parsing semantics
 # ---------------------------------------------------------------------------
 
 
-def test_unquote_strips_one_layer_of_matching_quotes():
-    assert unquote_dotenv_value('"abc"') == "abc"
-    assert unquote_dotenv_value("'abc'") == "abc"
-    assert unquote_dotenv_value('""') == ""
-    assert unquote_dotenv_value('"') == '"'  # lone quote left intact
-    assert unquote_dotenv_value("  plain  ") == "plain"
+def test_helper_output_reads_as_a_dotenv_file_does():
+    blob = (
+        "# vault dump\r\n"
+        'DOUBLE="abc"\n'
+        "SINGLE='abc'\n"
+        'EMPTY=""\n'
+        "export EXPORTED=sk-exported\n"
+        "SPACED = spaced-value\n"
+        "bare-value-with-no-name\n"
+        "not-an-env-name=dropped\n"
+    )
+    assert _parse_dotenv_map(blob) == {
+        "DOUBLE": "abc", "SINGLE": "abc", "EMPTY": "", "EXPORTED": "sk-exported", "SPACED": "spaced-value",
+    }
 
 
 # ---------------------------------------------------------------------------

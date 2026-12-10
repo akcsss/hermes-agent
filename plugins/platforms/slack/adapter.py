@@ -53,6 +53,7 @@ from gateway.platforms.helpers import (
     MessageDeduplicator, clarify_text_with_choices, inline_document_text, skipped_attachment_notice)
 from plugins.platforms.slack.adapter_config_readers import (
     _extra_or_env_channel_set_getter, _extra_or_env_flag_getter)
+from utils.env import is_truthy_value
 from gateway.platforms.base import (
     gateway_trust_env, BasePlatformAdapter, ExecApprovalPrompt,
     SendResult, SUPPORTED_DOCUMENT_TYPES, SUPPORTED_VIDEO_TYPES, _TEXT_INJECT_EXTENSIONS,
@@ -2018,12 +2019,6 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
         ignored = self._slack_ignored_channels()
         return "*" in ignored or str(channel_id).split(":", 1)[0] in ignored
 
-    @staticmethod
-    def _truthy_config(value: Any) -> bool:
-        if isinstance(value, str):
-            return value.strip().lower() in {"1", "true", "yes", "on"}
-        return bool(value)
-
     def native_task_cards_enabled(self) -> bool:
         """Return whether Slack-native tool progress is explicitly enabled."""
         extra = self.config.extra if isinstance(self.config.extra, dict) else {}
@@ -2032,7 +2027,7 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
         for scope in (extra, progress if isinstance(progress, dict) else {}):
             value = scope.get("native_task_cards", scope.get("nativeTaskCards"))
             if value is not None:
-                return self._truthy_config(value)
+                return is_truthy_value(value)
         return False
 
     def _native_task_card_key(

@@ -26,16 +26,16 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from agent.secret_sources.base import ErrorKind, FetchResult, SecretSource, coerce_float, source_child_env
+from hermes_cli.dotenv_parser import parse_dotenv_text
 
-__all__ = ["FetchResult", "unquote_dotenv_value"]
+__all__ = ["FetchResult"]
 
 # TIGHT on purpose: a helper MUST be fast and NON-INTERACTIVE (an already
 # unlocked DB, `secret-tool lookup`, `cat` of a tmpfs file) — not a PIN prompt.
 _COMMAND_TIMEOUT_SECONDS = 3.0
 _MAX_OUTPUT_BYTES = 1024 * 1024  # a misbehaving helper can't OOM us
 
-# Anchored; `.` does not cross newlines, so a multi-line blob never matches.
-_ENV_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _is_windows() -> bool:
@@ -44,18 +44,6 @@ def _is_windows() -> bool:
 
 def _log(message: str) -> None:
     print(f"[secrets:command] {message}", file=sys.stderr)
-
-
-def unquote_dotenv_value(raw: str) -> str:
-    """Strip one layer of matching surrounding quotes from a dotenv value.
-
-    Requires length >= 2 so a lone ``"`` stays intact while ``""``/``''``
-    correctly yield an empty string.
-    """
-    t = raw.strip()
-    if len(t) >= 2 and t[0] == t[-1] and t[0] in "\"'":
-        return t[1:-1]
-    return t
 
 
 def _run_helper(command: str, secret_key: str, timeout_seconds: float, max_output_bytes: int) -> Optional[str]:
@@ -120,16 +108,9 @@ def _run_helper(command: str, secret_key: str, timeout_seconds: float, max_outpu
 
 
 def _parse_dotenv_map(stdout: str) -> dict[str, str]:
-    """Parse a KEY=VALUE blob; comments and non-env-shaped lines are skipped."""
-    out: dict[str, str] = {}
-    for raw in stdout.replace("\r\n", "\n").split("\n"):
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        m = _ENV_LINE.match(line)
-        if m:
-            out[m.group(1)] = unquote_dotenv_value(m.group(2))
-    return out
+    """The helper's ``KEY=VALUE`` lines, read as a ``.env`` file is; names that can't be env names are skipped."""
+    return {name: value for name, value in parse_dotenv_text(stdout)
+            if value is not None and _ENV_NAME.fullmatch(name)}
 
 
 class CommandSource(SecretSource):

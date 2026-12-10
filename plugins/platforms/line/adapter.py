@@ -48,6 +48,7 @@ from gateway.platforms.base import (
 from gateway.platforms.helpers import MessageDeduplicator, cancel_task
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.config import Platform
+from utils.env import is_truthy_value
 
 logger = logging.getLogger(__name__)
 
@@ -334,12 +335,6 @@ def _csv_set(value: str) -> set[str]:
     return {x.strip() for x in (value or "").split(",") if x.strip()}
 
 
-def _truthy_env(name: str, default: bool = False) -> bool:
-    # Scoped read: under multiplex os.environ is the DEFAULT profile's allow-all flag.
-    v = _get_scoped_secret(name)
-    return default if v is None else v.strip().lower() in {"1", "true", "yes", "on"}
-
-
 def _credentials(config) -> tuple[str, str]:
     """Return ``(channel_access_token, channel_secret)`` from scoped secrets, then ``extra``."""
     extra = getattr(config, "extra", {}) or {}
@@ -399,7 +394,9 @@ class LineAdapter(BasePlatformAdapter):
         self.webhook_path = extra.get("webhook_path", DEFAULT_WEBHOOK_PATH)
         # Required for media when the bind isn't publicly reachable.
         self.public_base_url = (env_or("LINE_PUBLIC_URL", "public_url") or "").rstrip("/")
-        self.allow_all = _truthy_env("LINE_ALLOW_ALL_USERS", bool(extra.get("allow_all_users", False)))
+        # Scoped read: under multiplex os.environ is the DEFAULT profile's allow-all flag.
+        self.allow_all = is_truthy_value(_get_scoped_secret("LINE_ALLOW_ALL_USERS"),
+                                         bool(extra.get("allow_all_users", False)))
         self.allowed_users = allowlist("LINE_ALLOWED_USERS", "allowed_users")
         self.allowed_groups = allowlist("LINE_ALLOWED_GROUPS", "allowed_groups")
         self.allowed_rooms = allowlist("LINE_ALLOWED_ROOMS", "allowed_rooms")
