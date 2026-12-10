@@ -100,10 +100,15 @@ def test_helper_output_reads_as_a_dotenv_file_does():
         "SPACED = spaced-value\n"
         "bare-value-with-no-name\n"
         "not-an-env-name=dropped\n"
+        "INLINE=abc #cut\n"
+        "HASH=abc#kept\n"
     )
     assert _parse_dotenv_map(blob) == {
         "DOUBLE": "abc", "SINGLE": "abc", "EMPTY": "", "EXPORTED": "sk-exported", "SPACED": "spaced-value",
+        "INLINE": "abc", "HASH": "abc#kept",
     }
+    # A line python-dotenv cannot parse (an unbalanced quote) is skipped, as in ``.env``.
+    assert _parse_dotenv_map('LONE="\n') == {}
 
 
 # ---------------------------------------------------------------------------

@@ -1,7 +1,6 @@
 """``command`` secret source — resolve secrets via a user-configured helper.
 
-Ports the desktop app's TypeScript ``CommandSecretsProvider`` semantics. The
-helper (``keepassxc-cli``, ``secret-tool``, a script that cats a tmpfs env
+The helper (``keepassxc-cli``, ``secret-tool``, a script that cats a tmpfs env
 file, ...) comes from ``secrets.command`` in ``config.yaml`` — NEVER from
 ``.env``, which holds only secret values.
 
@@ -18,14 +17,14 @@ from __future__ import annotations
 
 import os
 import platform
-import re
 import signal as _signal
 import subprocess
 import sys
 from pathlib import Path
 from typing import Dict, Optional
 
-from agent.secret_sources.base import ErrorKind, FetchResult, SecretSource, coerce_float, source_child_env
+from agent.secret_sources.base import (
+    ErrorKind, FetchResult, SecretSource, coerce_float, is_valid_env_name, source_child_env)
 from hermes_cli.dotenv_parser import parse_dotenv_text
 
 __all__ = ["FetchResult"]
@@ -34,8 +33,6 @@ __all__ = ["FetchResult"]
 # unlocked DB, `secret-tool lookup`, `cat` of a tmpfs file) — not a PIN prompt.
 _COMMAND_TIMEOUT_SECONDS = 3.0
 _MAX_OUTPUT_BYTES = 1024 * 1024  # a misbehaving helper can't OOM us
-
-_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _is_windows() -> bool:
@@ -108,9 +105,10 @@ def _run_helper(command: str, secret_key: str, timeout_seconds: float, max_outpu
 
 
 def _parse_dotenv_map(stdout: str) -> dict[str, str]:
-    """The helper's ``KEY=VALUE`` lines, read as a ``.env`` file is; names that can't be env names are skipped."""
+    """The helper's ``KEY=VALUE`` lines, read as a ``.env`` file is: bare names, invalid env names and
+    lines python-dotenv cannot parse are skipped."""
     return {name: value for name, value in parse_dotenv_text(stdout)
-            if value is not None and _ENV_NAME.fullmatch(name)}
+            if value is not None and is_valid_env_name(name)}
 
 
 class CommandSource(SecretSource):

@@ -16,7 +16,6 @@ from typing import Any, Mapping, Optional
 
 from hermes_cli.relay_plugin_cutover import (
     LEGACY_RELAY_EXPORT_ENV_VARS, RELAY_PLUGINS_CONFIG_ENV, configured_legacy_relay_env_vars)
-from hermes_cli.profile_env import load_env_file
 from utils.env import is_truthy_value
 
 logger = logging.getLogger(__name__)
@@ -154,8 +153,13 @@ def migrate_profile_relay_env(home: Path, *, validate: bool = True) -> RelayMigr
         result.skipped_reason = "no .env"
         return result
     lines = _read_env_lines(env_path)
-    # The migration rewrites this file, so it reads it even in a home another backend runs.
-    env = load_env_file(env_path, for_overwrite_check=True)
+    env: dict[str, str] = {}
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, _, value = stripped.removeprefix("export ").partition("=")
+        env[key.strip()] = value.strip().strip("'\"")
     legacy = configured_legacy_relay_env_vars(env)
     if not legacy:
         result.skipped_reason = "no legacy exporter variables"
