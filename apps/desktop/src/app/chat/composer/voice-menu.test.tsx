@@ -19,7 +19,9 @@ const BASE_WAKE = {
   notice: '',
   pending: false,
   phrase: 'hey hermes',
-  unheard: [], unsaved: '', unsavedIf: ''
+  unheard: [],
+  unsaved: '',
+  unsavedIf: ''
 }
 
 beforeEach(() => {
@@ -77,7 +79,13 @@ describe('VoiceMenu wake-word feedback (HADESK-85)', () => {
 
 describe('VoiceEngineRows missing key navigation (HADESK-87)', () => {
   it('offers an enabled menu item opening Voice settings when live voice is unavailable', () => {
-    $voiceLiveStatus.set({ available: false, mode: 'chained', model: 'gpt-realtime', reason: 'Add OPENAI_API_KEY in settings', voice: 'alloy' })
+    $voiceLiveStatus.set({
+      available: false,
+      mode: 'chained',
+      model: 'gpt-realtime',
+      reason: 'Add OPENAI_API_KEY in settings',
+      voice: 'alloy'
+    })
     render(
       <I18nProvider configClient={null} initialLocale="en">
         <DropdownMenu open>
