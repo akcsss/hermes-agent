@@ -55,12 +55,15 @@ async function connected(own: Partial<VoiceLiveHandlers> = {}) {
   const userSays = (delta: string) =>
     listeners.message({ data: JSON.stringify({ delta, end_ms: 1, start_ms: 0, type: 'session.input_transcript.delta' }) })
 
+  const voiceSays = (delta: string) =>
+    listeners.message({ data: JSON.stringify({ delta, end_ms: 1, start_ms: 0, type: 'session.output_transcript.delta' }) })
+
   const delegates = (id: string) =>
     listeners.message({
       data: JSON.stringify({ delegation: { id, target: 'client', type: 'delegation' }, type: 'session.delegation.created' })
     })
 
-  return { delegates, sent, session, userSays }
+  return { delegates, sent, session, userSays, voiceSays }
 }
 
 afterEach(() => {
@@ -205,5 +208,32 @@ describe('GPT-Live corrections it keeps to itself', () => {
       ['d1', { action: 'aside', request: 'Actually, swap Paris for Rome.', utterance: 2 }]
     ])
     vi.useRealTimers()
+  })
+})
+
+describe('GPT-Live speech read out for Hermes', () => {
+  it('is marked relayed from the hand-off until the user speaks or the voice is asked for its own line', async () => {
+    const onTranscript = vi.fn<NonNullable<VoiceLiveHandlers['onTranscript']>>()
+    const { session, userSays, voiceSays } = await connected({ onTranscript })
+    const spoken = () =>
+      onTranscript.mock.calls.flatMap(([fragment]) =>
+        fragment.speaker === 'assistant' ? [[fragment.text, Boolean(fragment.relayed)]] : []
+      )
+
+    voiceSays('On it.')
+    session.speak('d1', REPLY)
+    voiceSays('Three good options downtown: La Condesa, Roaring Fork and Perry’s.')
+    userSays('thanks')
+    voiceSays('Happy to help!')
+    session.speak('d2', REPLY)
+    session.progress('d2', NOTE)
+    voiceSays('Still on it.')
+
+    expect(spoken()).toEqual([
+      ['On it.', false],
+      ['Three good options downtown: La Condesa, Roaring Fork and Perry’s.', true],
+      ['Happy to help!', false],
+      ['Still on it.', false]
+    ])
   })
 })

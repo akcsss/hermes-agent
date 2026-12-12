@@ -82,6 +82,33 @@ const CONNECT_TIMEOUT_MS = 15_000
 const WS_OPEN = 1
 /** A tool-call response whose transcript has fewer words than this did not acknowledge the hand-off. */
 const SPOKEN_ACK_MIN_WORDS = 2
+/** Assistant items whose transcript is kept for a barge-in cut (one reply each, newest last). */
+const SPOKEN_ITEMS_KEPT = 8
+/** Output audio: 24 kHz mono PCM16. */
+const OUTPUT_BYTES_PER_MS = 48
+
+/** Milliseconds of audio in one base64 PCM16 chunk. */
+function pcm16Ms(b64: string): number {
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0
+
+  return ((b64.length * 3) / 4 - padding) / OUTPUT_BYTES_PER_MS
+}
+
+/**
+ * The words of a reply the user heard before cutting it off: its transcript arrives ahead of the
+ * audio, so the share of it said is the share of its audio played, back to the last whole word.
+ */
+export function heardPrefix(text: string, heardMs: number, audioMs: number): string {
+  if (audioMs <= 0 || heardMs >= audioMs) {
+    return text
+  }
+
+  const share = Math.max(0, heardMs) / audioMs
+  const cut = text.slice(0, Math.floor(text.length * share))
+  const whole = /\s/.test(text.charAt(cut.length)) ? cut : cut.replace(/\S*$/, '')
+
+  return whole.trim()
+}
 
 function errorText(event: RealtimeServerEvent, label: string): string {
   const detail = event.error ?? event.message ?? `${label} error`
@@ -117,6 +144,10 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
   private readonly playback: RealtimePlayback
   private readonly turns: ResponseTurns
   private readonly toolCalls = new CompletedToolCalls(call => this.onToolCall(call))
+  /** When the user's current turn began (VAD), so their words order before the reply to them. */
+  private userSpeechAt = 0
+  /** The newest assistant items' transcript and received audio, to trim a cut-off one to what played. */
+  private readonly spokenItems = new Map<string, { audioMs: number; text: string }>()
   sessionId: null | string = null
   activeDelegationId: null | string = null
 
@@ -284,14 +315,14 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
     'input_audio_buffer.speech_started': () => this.onUserSpeechStarted(),
     'input_audio_buffer.speech_stopped': () => this.onUserSpeechStopped(),
     'response.audio.delta': event => this.onAudio(event),
-    'response.audio_transcript.delta': event => this.onAssistantTranscript(event.delta),
+    'response.audio_transcript.delta': event => this.onAssistantTranscript(event),
     'response.created': event => this.turns.responseCreated(String(event.response?.id ?? '')),
     'response.done': event => this.onResponseDone(event),
     'response.function_call_arguments.done': event =>
       this.toolCalls.argumentsDone(event, String(event.response_id ?? '')),
     'response.output_item.done': event => this.toolCalls.itemDone(event.item),
     'response.output_audio.delta': event => this.onAudio(event),
-    'response.output_audio_transcript.delta': event => this.onAssistantTranscript(event.delta),
+    'response.output_audio_transcript.delta': event => this.onAssistantTranscript(event),
     'session.updated': () => this.onConfigured()
   }
 
@@ -326,11 +357,18 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
   private onUserTranscript(event: RealtimeServerEvent): void {
     // Interim results repeat the same utterance; only the final one counts.
     if (event.status !== 'in_progress') {
-      this.pushTranscript('user', event.transcript)
+      this.pushTranscript('user', event.transcript, {
+        ...(event.item_id ? { item: event.item_id } : {}),
+        startMs: this.userSpeechAt || Date.now()
+      })
     }
   }
 
-  private pushTranscript(speaker: 'assistant' | 'user', text: unknown): void {
+  private pushTranscript(
+    speaker: 'assistant' | 'user',
+    text: unknown,
+    extra: Partial<Pick<LiveTranscriptFragment, 'item' | 'relayed' | 'startMs'>> = {}
+  ): void {
     if (typeof text !== 'string' || !text) {
       return
     }
@@ -340,6 +378,7 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
       endMs: now,
       speaker,
       startMs: now,
+      ...extra,
       text: speaker === 'user' ? `${text} ` : text
     }
     this.transcript.push(fragment)
@@ -351,12 +390,40 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
     this.handlers.onTranscript?.(fragment)
   }
 
-  private onAssistantTranscript(delta: unknown): void {
+  private onAssistantTranscript(event: RealtimeServerEvent): void {
+    const { delta, item_id: item } = event
+
     if (typeof delta === 'string') {
       this.turns.assistantTranscript(delta)
+
+      if (item) {
+        this.spokenItem(item).text += delta
+      }
     }
 
-    this.pushTranscript('assistant', delta)
+    this.pushTranscript('assistant', delta, {
+      ...(item ? { item } : {}),
+      ...(this.turns.relayed(event.response_id) ? { relayed: true as const } : {})
+    })
+  }
+
+  private spokenItem(item: string): { audioMs: number; text: string } {
+    let spoken = this.spokenItems.get(item)
+
+    if (!spoken) {
+      spoken = { audioMs: 0, text: '' }
+      this.spokenItems.set(item, spoken)
+
+      for (const old of this.spokenItems.keys()) {
+        if (this.spokenItems.size <= SPOKEN_ITEMS_KEPT) {
+          break
+        }
+
+        this.spokenItems.delete(old)
+      }
+    }
+
+    return spoken
   }
 
   private onResponseDone(event: RealtimeServerEvent): void {
@@ -367,11 +434,18 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
   }
 
   private onUserSpeechStarted(): void {
+    this.userSpeechAt = Date.now()
     this.turns.userSpeechStarted()
 
-    // The server cut its response: keep in the model's context only what the user heard.
+    // The server cut its response: keep in the model's context, and in the captions, only what the
+    // user heard.
     for (const cut of this.playback.cutAtHeard()) {
       this.send({ ...cut, type: 'conversation.item.truncate' })
+      const spoken = this.spokenItems.get(cut.item_id)
+
+      if (spoken) {
+        this.handlers.onTranscriptCut?.(cut.item_id, heardPrefix(spoken.text, cut.audio_end_ms, spoken.audioMs))
+      }
     }
 
     this.playback.flush()
@@ -493,7 +567,13 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
   }
 
   private onAudio(event: RealtimeServerEvent): void {
-    this.playback.play(event.delta ?? event.audio ?? '', String(event.item_id ?? ''), Number(event.content_index ?? 0))
+    const audio = event.delta ?? event.audio ?? ''
+
+    if (event.item_id && audio) {
+      this.spokenItem(event.item_id).audioMs += pcm16Ms(audio)
+    }
+
+    this.playback.play(audio, String(event.item_id ?? ''), Number(event.content_index ?? 0))
   }
 
   // ── VoiceLiveTransport ────────────────────────────────────────────────────
@@ -510,7 +590,7 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
   /** Hermes' reply, spoken word for word as it streams. */
   speak(_delegationId: null | string, content: string): void {
     for (const chunk of chunkForCommentary(content)) {
-      this.turns.speak(chunk)
+      this.turns.speak(chunk, true)
     }
   }
 
@@ -518,16 +598,22 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
     this.instruct(progressInstruction(note))
   }
 
+  /** The close of a long answer, in the voice's words but restating Hermes' answer. */
   wrapUp(_delegationId: null | string, fullAnswer: string, remainingItems: number): void {
-    this.instruct(wrapUpInstruction(fullAnswer, remainingItems))
+    this.ask(wrapUpInstruction(fullAnswer, remainingItems), true)
   }
 
   instruct(content: string): void {
+    this.ask(content, false)
+  }
+
+  /** A system note the voice answers now; `relayed`: its answer restates Hermes' text. */
+  private ask(content: string, relayed: boolean): void {
     const text = content.replace(/\s+/g, ' ').trim()
 
     if (text) {
       this.systemNote(`[System] ${text}`)
-      this.turns.requestResponse()
+      this.turns.requestResponse(relayed)
     }
   }
 
