@@ -138,9 +138,17 @@ interface ChatRuntimeBoundaryProps {
   /** Route points at an unloaded session — render empty until resume swaps in
    *  the new transcript, so the previous session's messages don't linger. */
   suppressMessages: boolean
+  /** The durable chat key the composer/thread render under (queue scope). */
+  sessionKey?: null | string
 }
 
 const NO_MESSAGES: ChatMessage[] = []
+/** The chat key a composer and its transcript file presentation state under: the
+ *  durable queue scope when the route has one, else the live runtime id. */
+function composerSessionKey(queueKey: null | string | undefined, runtimeId: null | string): null | string {
+  return queueKey ?? runtimeId
+}
+
 
 /**
  * The view's $messages, live only while this surface is the VISIBLE tab.
@@ -209,7 +217,8 @@ export function ChatRuntimeBoundary({
   onReload,
   onThreadMessagesChange,
   routeOwner,
-  suppressMessages
+  suppressMessages,
+  sessionKey
 }: ChatRuntimeBoundaryProps) {
   const view = useSessionView()
   const runtimeId = useStore(view.$runtimeId)
@@ -238,10 +247,14 @@ export function ChatRuntimeBoundary({
   // agent. Publish that chat's owner as a matched pair for naming and voice
   // playback; a tile's scope already names its owner and is kept as is.
   const parentScope = useComposerScope()
-  const composerScope = useChatAgentScope(storedId, parentScope, {
+  const chatScope = useChatAgentScope(storedId, parentScope, {
     connectionId: ownerConnection,
     profile: ownerProfile
   })
+  const composerScope = useMemo(
+    () => (sessionKey ? { ...chatScope, sessionKey } : chatScope),
+    [chatScope, sessionKey]
+  )
 
   const history = useHistoryWindow({
     scopeKey: JSON.stringify([runtimeId, storedId, tailProfile, connectionId, activeProfile, suppressMessages]),
@@ -471,6 +484,7 @@ export const ChatView = memo(function ChatView(props: ChatViewProps) {
   )
 })
 
+// health: allow FUNC_LINES -- HADESK-838: one session-key prop line wires the composer's durable chat scope
 const ChatViewContent = memo(function ChatViewContent({
   className,
   gateway,
@@ -736,6 +750,7 @@ const ChatViewContent = memo(function ChatViewContent({
         onReload={onReload}
         onThreadMessagesChange={onThreadMessagesChange}
         routeOwner={routeOwnerForPrimarySession(isPrimary, selectedSessionId, location)}
+        sessionKey={composerSessionKey(queueSessionKey, activeSessionId)}
         suppressMessages={routeSessionMismatch}
       >
         <div

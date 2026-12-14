@@ -3084,6 +3084,7 @@ export interface PromptSubmitParams {
   voice_turn?: boolean | null
   voice_aside?: VoiceAside | null
   title_preview?: string | null
+  reply_to?: Record<string, unknown> | null
   truncate_before_user_ordinal?: number | null
   truncate_before_row_id?: number | null
   truncate_before_message_id?: string | null
@@ -5855,6 +5856,7 @@ export interface CanonicalSubmitParams {
   voice_aside?: VoiceAside | null
   display_kind?: 'hidden' | null
   title_preview?: string | null
+  reply_to?: Record<string, unknown> | null
   turn_author?: CanonicalTurnAuthor | null
   api_text?: string | null
   model_override?: CanonicalModelOverride | null
