@@ -398,13 +398,6 @@ function groupRowKey(group: MessageGroup, rowKeys: readonly string[]): string {
   return rowKeys[group.kind === 'turn' ? group.indices[0] : group.index] ?? group.id
 }
 
-function viewportStyle(clampToComposer: boolean, secondaryWindow: boolean): CSSProperties {
-  return {
-    height: clampToComposer ? 'var(--thread-viewport-height)' : '100%',
-    ...(secondaryWindow ? { '--sticky-human-top': SECONDARY_TITLEBAR_GAP } : {})
-  }
-}
-
 interface TurnRowProps {
   components: ThreadMessageComponents
   group: MessageGroup
@@ -477,6 +470,13 @@ const TurnRow = memo(function TurnRow({ components, group, resetKey, virtualized
 // sticky user bubble falls back to its ~4px default and slides under the OS
 // traffic lights.
 const SECONDARY_TITLEBAR_GAP = 'calc(var(--titlebar-height) + 0.75rem)'
+
+function viewportStyle(clampToComposer: boolean, secondaryWindow: boolean): CSSProperties {
+  return {
+    height: clampToComposer ? 'var(--thread-viewport-height)' : '100%',
+    ...(secondaryWindow ? { '--sticky-human-top': SECONDARY_TITLEBAR_GAP } : {})
+  }
+}
 
 function SecondaryTitlebarStrip() {
   return (
