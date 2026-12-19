@@ -1,0 +1,1 @@
+tests/hermes_cli/test_plugins_stale_bundled_override.py tests/hermes_cli/test_doctor_windows_profile_leftovers.py tests/hermes_cli/test_gateway_disabled_task_windows_live.py tests/pm/test_uv_sync_slow_download_retry.py
